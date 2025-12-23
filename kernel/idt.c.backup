@@ -1,0 +1,101 @@
+/*
+ * Interrupt Descriptor Table (IDT) implementation
+ */
+
+#include "idt.h"
+#include "vga.h"
+#include "ports.h"
+
+// IDT entries and pointer
+static struct idt_entry idt[IDT_ENTRIES];
+static struct idt_ptr idtp;
+
+// External assembly interrupt handlers
+extern void isr0(void);
+extern void isr1(void);
+extern void irq1(void);  // Keyboard interrupt (IRQ1)
+
+// Set an IDT gate
+void idt_set_gate(uint8_t num, uint32_t base, uint16_t sel, uint8_t flags) {
+    idt[num].base_low = base & 0xFFFF;
+    idt[num].base_high = (base >> 16) & 0xFFFF;
+    idt[num].selector = sel;
+    idt[num].always0 = 0;
+    idt[num].flags = flags;
+}
+
+// Remap the PIC (Programmable Interrupt Controller)
+static void pic_remap(void) {
+    // Start initialization sequence
+    outb(0x20, 0x11);
+    io_wait();
+    outb(0xA0, 0x11);
+    io_wait();
+
+    // Set vector offsets
+    outb(0x21, 0x20);  // Master PIC offset: 0x20 (IRQ0-7 -> INT 32-39)
+    io_wait();
+    outb(0xA1, 0x28);  // Slave PIC offset: 0x28 (IRQ8-15 -> INT 40-47)
+    io_wait();
+
+    // Tell Master PIC there is a slave at IRQ2
+    outb(0x21, 0x04);
+    io_wait();
+    // Tell Slave PIC its cascade identity
+    outb(0xA1, 0x02);
+    io_wait();
+
+    // Set to 8086 mode
+    outb(0x21, 0x01);
+    io_wait();
+    outb(0xA1, 0x01);
+    io_wait();
+
+    // Mask all interrupts (we'll enable keyboard later)
+    outb(0x21, 0xFF);  // Mask all on master
+    outb(0xA1, 0xFF);  // Mask all on slave
+}
+
+// Enable a specific IRQ
+void irq_enable(uint8_t irq) {
+    uint16_t port;
+    uint8_t value;
+
+    if (irq < 8) {
+        port = 0x21;  // Master PIC
+    } else {
+        port = 0xA1;  // Slave PIC
+        irq -= 8;
+    }
+
+    value = inb(port) & ~(1 << irq);
+    outb(port, value);
+}
+
+// Initialize the IDT
+void idt_init(void) {
+    // Set up IDT pointer
+    idtp.limit = (sizeof(struct idt_entry) * IDT_ENTRIES) - 1;
+    idtp.base = (uint32_t)&idt;
+
+    // Clear IDT
+    for (int i = 0; i < IDT_ENTRIES; i++) {
+        idt_set_gate(i, 0, 0, 0);
+    }
+
+    // Remap the PIC
+    pic_remap();
+
+    // Set up keyboard interrupt (IRQ1 = INT 33)
+    idt_set_gate(33, (uint32_t)irq1, KERNEL_CS,
+                 IDT_FLAG_PRESENT | IDT_FLAG_RING0 | IDT_FLAG_GATE_32INT);
+
+    // Load IDT
+    asm volatile("lidt %0" : : "m"(idtp));
+
+    // Enable interrupts
+    asm volatile("sti");
+
+    // Enable keyboard IRQ
+    irq_enable(1);
+}

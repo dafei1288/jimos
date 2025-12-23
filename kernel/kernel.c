@@ -6,6 +6,13 @@
 #include "vga.h"
 #include "types.h"
 #include "string.h"
+#include "idt.h"
+#include "keyboard.h"
+extern char keyboard_buffer[];
+extern int buffer_read_pos;
+extern int buffer_write_pos;
+#define KEYBOARD_BUFFER_SIZE 256
+#include "ports.h"
 
 // Multiboot information structure (basic version)
 struct multiboot_info {
@@ -71,6 +78,49 @@ void itoa(int num, char* str, int base) {
     }
 }
 
+// Forward declaration
+void shell(void);
+
+// Simple command handler
+void handle_command(const char* cmd) {
+    if (strcmp(cmd, "help") == 0) {
+        vga_set_color(VGA_COLOR_LIGHT_CYAN, VGA_COLOR_BLACK);
+        vga_print("Available commands:\n");
+        vga_print("  help    - Show this help message\n");
+        vga_print("  clear   - Clear the screen\n");
+        vga_print("  echo    - Echo back input\n");
+        vga_print("  version - Show OS version\n");
+        vga_print("  mem     - Show memory info\n");
+        vga_print("  reboot  - Reboot the system\n");
+    } else if (strcmp(cmd, "clear") == 0) {
+        vga_clear();
+    } else if (strcmp(cmd, "version") == 0) {
+        vga_set_color(VGA_COLOR_LIGHT_GREEN, VGA_COLOR_BLACK);
+        vga_print("JimLang OS Version 0.2.0\n");
+        vga_print("Built with keyboard support!\n");
+    } else if (strcmp(cmd, "reboot") == 0) {
+        vga_set_color(VGA_COLOR_LIGHT_RED, VGA_COLOR_BLACK);
+        vga_print("Rebooting...\n");
+        // Pulse the CPU reset line
+        asm volatile("cli");
+        uint8_t temp;
+        do {
+            temp = inb(0x64);
+            if (temp & 0x01) inb(0x60);
+        } while (temp & 0x02);
+        outb(0x64, 0xFE);
+        asm volatile("hlt");
+    } else if (strlen(cmd) > 0) {
+        vga_set_color(VGA_COLOR_LIGHT_RED, VGA_COLOR_BLACK);
+        vga_print("Unknown command: ");
+        vga_set_color(VGA_COLOR_WHITE, VGA_COLOR_BLACK);
+        vga_print(cmd);
+        vga_print("\nType 'help' for available commands.\n");
+    }
+}
+
+// Simple shell loop
+
 // Main kernel entry point
 void kernel_main(uint32_t magic, struct multiboot_info* mbi) {
     // Initialize VGA driver
@@ -79,7 +129,7 @@ void kernel_main(uint32_t magic, struct multiboot_info* mbi) {
     // Display welcome banner
     vga_set_color(VGA_COLOR_LIGHT_CYAN, VGA_COLOR_BLACK);
     vga_print("========================================\n");
-    vga_print("       JimLang OS - Version 0.1.0      \n");
+    vga_print("       JimLang OS - Version 0.2.0      \n");
     vga_print("========================================\n\n");
 
     // Check if we were booted by a Multiboot bootloader
@@ -102,30 +152,51 @@ void kernel_main(uint32_t magic, struct multiboot_info* mbi) {
     }
 
     vga_print("[OK] VGA driver initialized\n");
-    vga_print("[OK] Kernel initialization complete\n\n");
+
+    // Initialize interrupts
+    vga_print("[OK] Initializing IDT...\n");
+    idt_init();
+    vga_print("[OK] IDT initialized\n");
+
+    // Initialize keyboard
+    vga_print("[OK] Initializing keyboard...\n");
+    keyboard_init();
+    vga_print("[OK] Keyboard initialized\n");
+
+    vga_print("[OK] Kernel initialization complete\n");
 
     // Display welcome message
     vga_set_color(VGA_COLOR_LIGHT_BROWN, VGA_COLOR_BLACK);
-    vga_print("Welcome to JimLang OS!\n");
-    vga_print("A minimal operating system for the JimLang programming language.\n\n");
+    vga_print("\nWelcome to JimLang OS!\n");
+    vga_print("A minimal operating system for the JimLang programming language.\n");
 
     vga_set_color(VGA_COLOR_WHITE, VGA_COLOR_BLACK);
-    vga_print("System Status: Running\n");
-    vga_print("Kernel: Stable\n");
-    vga_print("Shell: Not yet implemented\n\n");
+    vga_print("System Status: Running with keyboard support\n");
 
-    vga_set_color(VGA_COLOR_LIGHT_GREY, VGA_COLOR_BLACK);
-    vga_print("Next steps:\n");
-    vga_print("  1. Implement keyboard driver\n");
-    vga_print("  2. Add memory management\n");
-    vga_print("  3. Integrate JimLang interpreter\n");
-    vga_print("  4. Create interactive REPL\n\n");
+    // Start shell
+    shell();
 
-    vga_set_color(VGA_COLOR_LIGHT_MAGENTA, VGA_COLOR_BLACK);
-    vga_print("System halted. Press power button to shutdown.\n");
-
-    // Infinite loop
+    // Should never reach here
     while(1) {
         asm volatile("hlt");
+    }
+}
+
+void shell(void) {
+    char command[256];
+
+    vga_set_color(VGA_COLOR_LIGHT_GREEN, VGA_COLOR_BLACK);
+    vga_print("\n=== JimLang Shell ===\n");
+    vga_print("Type 'help' for available commands.\n\n");
+
+    vga_set_color(VGA_COLOR_WHITE, VGA_COLOR_BLACK);
+
+    while(1) {
+        vga_set_color(VGA_COLOR_LIGHT_CYAN, VGA_COLOR_BLACK);
+        vga_print("jimlang> ");
+        vga_set_color(VGA_COLOR_WHITE, VGA_COLOR_BLACK);
+
+        keyboard_readline(command, sizeof(command));
+        handle_command(command);
     }
 }

@@ -20,13 +20,14 @@ KERNEL_DIR := kernel
 DRIVERS_DIR := drivers
 
 # Source files
-ASM_SOURCES := $(wildcard $(BOOT_DIR)/*.asm)
+ASM_SOURCES := $(wildcard $(BOOT_DIR)/*.asm) $(wildcard $(KERNEL_DIR)/*.asm)
 C_SOURCES := $(wildcard $(KERNEL_DIR)/*.c) $(wildcard $(DRIVERS_DIR)/*.c)
 
 # Object files
-ASM_OBJECTS := $(patsubst $(BOOT_DIR)/%.asm,$(BUILD_DIR)/%.o,$(ASM_SOURCES))
+BOOT_ASM_OBJECTS := $(patsubst $(BOOT_DIR)/%.asm,$(BUILD_DIR)/%.o,$(wildcard $(BOOT_DIR)/*.asm))
+KERNEL_ASM_OBJECTS := $(patsubst $(KERNEL_DIR)/%.asm,$(BUILD_DIR)/kernel/%.o,$(wildcard $(KERNEL_DIR)/*.asm))
+ASM_OBJECTS := $(BOOT_ASM_OBJECTS) $(KERNEL_ASM_OBJECTS)
 C_OBJECTS := $(patsubst %.c,$(BUILD_DIR)/%.o,$(C_SOURCES))
-
 # All object files
 OBJECTS := $(ASM_OBJECTS) $(C_OBJECTS)
 
@@ -73,6 +74,12 @@ $(BUILD_DIR)/%.o: $(BOOT_DIR)/%.asm
 	$(AS) $(ASFLAGS) $< -o $@
 
 # Compile C files from kernel directory
+
+# Compile assembly files from kernel directory
+$(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.asm
+	@echo "Assembling $<..."
+	@mkdir -p $(BUILD_DIR)/kernel
+	$(AS) $(ASFLAGS) $< -o $@
 $(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.c
 	@echo "Compiling $<..."
 	@mkdir -p $(BUILD_DIR)/kernel
